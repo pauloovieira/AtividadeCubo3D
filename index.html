@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Cena Cubo 3D — Three.js</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #1a1a2e;
+      overflow: hidden;
+      font-family: monospace;
+    }
+
+    canvas { display: block; }
+
+    .panel {
+      position: fixed;
+      bottom: 20px;
+      left: 20px;
+      color: #aaa;
+      font-size: 0.75rem;
+      line-height: 1.8;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="panel">
+    Arrastar → Rotacionar &nbsp;|&nbsp; Scroll → Zoom &nbsp;|&nbsp; Botão dir. → Mover
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <script>
+  (function(THREE){
+    THREE.OrbitControls = function(camera, domElement){
+      const scope = this;
+      this.enabled = true;
+      this.target = new THREE.Vector3();
+      this.minDistance = 2;
+      this.maxDistance = 20;
+      this.enableDamping = true;
+      this.dampingFactor = 0.08;
+
+      let spherical = new THREE.Spherical();
+      let sphericalDelta = new THREE.Spherical();
+      let scale = 1;
+      let panOffset = new THREE.Vector3();
+      let rotateStart = new THREE.Vector2();
+      let rotateEnd = new THREE.Vector2();
+      let rotateDelta = new THREE.Vector2();
+      let panStart = new THREE.Vector2();
+      let panEnd = new THREE.Vector2();
+      let panDelta = new THREE.Vector2();
+      let state = -1;
+      const STATE = { NONE:-1, ROTATE:0, PAN:1 };
+
+      const offset = new THREE.Vector3();
+      const quat = new THREE.Quaternion().setFromUnitVectors(camera.up, new THREE.Vector3(0,1,0));
+      const quatInverse = quat.clone().invert();
+
+      function rotateLeft(a){ sphericalDelta.theta -= a; }
+      function rotateUp(a)  { sphericalDelta.phi   -= a; }
+
+      function panLeft(dist, m){
+        const v = new THREE.Vector3().setFromMatrixColumn(m, 0).multiplyScalar(-dist);
+        panOffset.add(v);
+      }
+      function panUp(dist, m){
+        const v = new THREE.Vector3().setFromMatrixColumn(m, 1).multiplyScalar(dist);
+        panOffset.add(v);
+      }
+      function pan(dx, dy){
+        const fov = camera.fov * Math.PI / 180;
+        const h = 2 * Math.tan(fov / 2) * offset.length();
+        panLeft(dx * h * camera.aspect / domElement.clientWidth, camera.matrix);
+        panUp  (dy * h / domElement.clientHeight, camera.matrix);
+      }
+
+      this.update = function(){
+        offset.copy(camera.position).sub(scope.target);
+        offset.applyQuaternion(quat);
+        spherical.setFromVector3(offset);
+
+        if(scope.enableDamping){
+          spherical.theta += sphericalDelta.theta * scope.dampingFactor;
+          spherical.phi   += sphericalDelta.phi   * scope.dampingFactor;
+        } else {
+          spherical.theta += sphericalDelta.theta;
+          spherical.phi   += sphericalDelta.phi;
+        }
+
+        spherical.phi = Math.max(0.05, Math.min(Math.PI - 0.05, spherical.phi));
+        spherical.radius = Math.max(scope.minDistance, Math.min(scope.maxDistance, spherical.radius * scale));
+
+        scope.target.add(panOffset);
+        offset.setFromSpherical(spherical).applyQuaternion(quatInverse);
+        camera.position.copy(scope.target).add(offset);
+        camera.lookAt(scope.target);
+
+        if(scope.enableDamping){
+          sphericalDelta.theta *= (1 - scope.dampingFactor);
+          sphericalDelta.phi   *= (1 - scope.dampingFactor);
+          panOffset.multiplyScalar(1 - scope.dampingFactor);
+        } else {
+          sphericalDelta.set(0,0,0);
+          panOffset.set(0,0,0);
+        }
+        scale = 1;
+      };
+
+      function onMouseDown(e){
+        if(!scope.enabled) return;
+        if(e.button === 0){ state = STATE.ROTATE; rotateStart.set(e.clientX, e.clientY); }
+        else if(e.button === 2){ state = STATE.PAN; panStart.set(e.clientX, e.clientY); }
+        document.addEventListener('mousemove', onMouseMove);
+        document.addEventListener('mouseup', onMouseUp);
+      }
+
+      function onMouseMove(e){
+        if(state === STATE.ROTATE){
+          rotateEnd.set(e.clientX, e.clientY);
+          rotateDelta.subVectors(rotateEnd, rotateStart);
+          rotateLeft(1 * Math.PI * rotateDelta.x / domElement.clientHeight * 0.5);
+          rotateUp  (1 * Math.PI * rotateDelta.y / domElement.clientHeight * 0.5);
+          rotateStart.copy(rotateEnd);
+        } else if(state === STATE.PAN){
+          panEnd.set(e.clientX, e.clientY);
+          panDelta.subVectors(panEnd, panStart);
+          pan(panDelta.x, panDelta.y);
+          panStart.copy(panEnd);
+        }
+      }
+
+      function onMouseUp(){
+        state = -1;
+        document.removeEventListener('mousemove', onMouseMove);
+        document.removeEventListener('mouseup', onMouseUp);
+      }
+
+      function onWheel(e){
+        if(!scope.enabled) return;
+        scale = e.deltaY < 0 ? scale / 1.15 : scale * 1.15;
+        e.preventDefault();
+      }
+
+      domElement.addEventListener('mousedown', onMouseDown);
+      domElement.addEventListener('wheel', onWheel, { passive: false });
+      domElement.addEventListener('contextmenu', e => e.preventDefault());
+
+      let touches = [];
+      domElement.addEventListener('touchstart', e => {
+        touches = Array.from(e.touches);
+        if(touches.length === 1){ state = STATE.ROTATE; rotateStart.set(touches[0].clientX, touches[0].clientY); }
+      }, { passive: false });
+
+      domElement.addEventListener('touchmove', e => {
+        const t = Array.from(e.touches);
+        if(state === STATE.ROTATE && t.length === 1){
+          rotateEnd.set(t[0].clientX, t[0].clientY);
+          rotateDelta.subVectors(rotateEnd, rotateStart);
+          rotateLeft(2 * Math.PI * rotateDelta.x / domElement.clientHeight * 0.5);
+          rotateUp  (2 * Math.PI * rotateDelta.y / domElement.clientHeight * 0.5);
+          rotateStart.copy(rotateEnd);
+        } else if(t.length === 2 && touches.length === 2){
+          const d0 = new THREE.Vector2(touches[0].clientX, touches[0].clientY).distanceTo(new THREE.Vector2(touches[1].clientX, touches[1].clientY));
+          const d1 = new THREE.Vector2(t[0].clientX, t[0].clientY).distanceTo(new THREE.Vector2(t[1].clientX, t[1].clientY));
+          scale = d1 > d0 ? scale / 1.05 : scale * 1.05;
+          touches = t;
+        }
+        e.preventDefault();
+      }, { passive: false });
+
+      domElement.addEventListener('touchend', () => { state = -1; });
+    };
+  })(THREE);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  document.body.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1a1a2e);
+
+  const camera = new THREE.PerspectiveCamera(
+    60,
+    window.innerWidth / window.innerHeight,
+    0.1,
+    100
+  );
+  camera.position.set(4, 3, 5);
+  camera.lookAt(0, 0, 0);
+
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+
+  const geometry = new THREE.BoxGeometry(2, 2, 2);
+  const material = new THREE.MeshPhongMaterial({ color: 0x4488ff });
+  const cube = new THREE.Mesh(geometry, material);
+  cube.castShadow = true;
+  scene.add(cube);
+
+  const edges = new THREE.EdgesGeometry(geometry);
+  cube.add(new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xffffff })));
+
+  const grid = new THREE.GridHelper(10, 10, 0x444466, 0x333355);
+  grid.position.y = -1;
+  scene.add(grid);
+
+  scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+
+  const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+  dirLight.position.set(5, 8, 5);
+  dirLight.castShadow = true;
+  scene.add(dirLight);
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  function animate(){
+    requestAnimationFrame(animate);
+    controls.update();
+    renderer.render(scene, camera);
+  }
+  animate();
+  </script>
+</body>
+</html>
